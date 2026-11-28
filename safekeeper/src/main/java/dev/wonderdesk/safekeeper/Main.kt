@@ -128,7 +128,7 @@ fun SafekeeperApp() {
             Panel(title = "History") {
                 var lm by remember { mutableIntStateOf(sk.getInt("logMax", 100)) }
                 Column(Modifier.padding(16.dp, 10.dp)) { Text("Keep this many lines of history", style = MaterialTheme.typography.labelLarge)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(30, 100, 300, 1000).forEach { v -> Chip("$v", lm == v, { lm = v; sk.edit().putInt("logMax", v).apply() }) } } }
+                    Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(30, 100, 300, 1000).forEach { v -> Chip("$v", lm == v, { lm = v; sk.edit().putInt("logMax", v).apply() }) } } }
             }
         }) {
         toastRef.value = LocalToast.current
