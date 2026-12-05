@@ -78,6 +78,14 @@ object Jobs {
     }
 }
 
+/** True if the [dest] folder is one of the [sources] or inside one (same storage, same or deeper path). */
+fun destInsideSource(sources: List<String>, dest: String): Boolean {
+    if (dest.isEmpty()) return false
+    fun split(u: String): Pair<String, String>? = runCatching { val uri = Uri.parse(u); uri.authority.orEmpty() to android.provider.DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+    val (da, did) = split(dest) ?: return false
+    return sources.any { s -> val (sa, sid) = split(s) ?: return@any false; sa == da && (did == sid || did.startsWith(sid.trimEnd('/') + "/") || sid.endsWith(":") && did.startsWith(sid)) }
+}
+
 object Engine {
     @Volatile var cancel = false
 
@@ -90,6 +98,9 @@ object Engine {
     /** Every file under the job's sources as (relative path, document). */
     fun collect(c: Context, j: Job): List<Pair<String, DocumentFile>> {
         val out = mutableListOf<Pair<String, DocumentFile>>()
+        // When the backups are saved inside a folder being backed up, leave them out: otherwise every snapshot
+        // holds all the earlier ones, and a mirror copies itself into itself, one level deeper each run.
+        val own = if (j.dest.isEmpty()) null else runCatching { android.provider.DocumentsContract.getDocumentId(destFolder(c, j).uri) }.getOrNull()
         j.sources.forEach { s ->
             val root = DocumentFile.fromTreeUri(c, Uri.parse(s)) ?: return@forEach
             if (!root.canRead()) throw BackupError("Safekeeper lost access to ${root.name}. Edit the backup and add the folder again.")
@@ -98,7 +109,8 @@ object Engine {
                 d.listFiles().forEach { f ->
                     val n = f.name ?: return@forEach
                     if (j.skipHidden && n.startsWith(".")) return@forEach
-                    if (f.isDirectory) walk(f, "$path/$n") else out += "$path/$n" to f
+                    if (f.isDirectory) { if (own != null && runCatching { android.provider.DocumentsContract.getDocumentId(f.uri) }.getOrNull() == own) return@forEach; walk(f, "$path/$n") }
+                    else out += "$path/$n" to f
                 }
             }
             walk(root, root.name ?: "Folder")

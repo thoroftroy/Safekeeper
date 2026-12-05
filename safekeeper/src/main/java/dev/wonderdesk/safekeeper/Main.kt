@@ -68,20 +68,24 @@ fun SafekeeperApp() {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf("backups") }
     val scope = rememberCoroutineScope()
-    var running by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
-    var runningPath by remember { mutableStateOf("") }
+    val running = ManualRun.running
+    val runningPath = ManualRun.path
     val toastRef = remember { mutableStateOf<(String) -> Unit>({}) }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun refresh() { jobs = Jobs.all(context) }
     fun runNow(j: Job) {
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notif.launch(Manifest.permission.POST_NOTIFICATIONS)
-        running = Triple(j.name, 0, 0)
-        scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Engine.run(context, j) { i, n, p -> scope.launch { running = Triple(j.name, i, n); runningPath = p } } } }
-            running = null
-            r.onSuccess { done -> Jobs.update(context, done); Jobs.addLog(context, "${j.name}: ${done.lastResult}"); toastRef.value(done.lastResult) }
-                .onFailure { e -> Jobs.update(context, j.copy(lastRun = System.currentTimeMillis(), lastOk = false, lastResult = e.message ?: "Failed")); Jobs.addLog(context, "${j.name} failed: ${e.message}"); toastRef.value(e.message ?: "Backup failed") }
-            refresh()
+        val app = context.applicationContext
+        if (!ManualRun.start(j.name)) return
+        // The backup and its record keeping live outside this screen: leaving the app, or closing it, doesn't lose either.
+        ManualRun.scope.launch {
+            val r = runCatching { WonderBusy.run(app, "Backing up ${j.name}") { Engine.run(app, j) { i, n, p -> ManualRun.progress(j.name, i, n, p); WonderBusy.update(app, "$i of $n files", i, n) } } }
+            r.onSuccess { done -> Jobs.update(app, done); Jobs.addLog(app, "${j.name}: ${done.lastResult}") }
+                .onFailure { e -> Jobs.update(app, j.copy(lastRun = System.currentTimeMillis(), lastOk = false, lastResult = e.message ?: "Failed")); Jobs.addLog(app, "${j.name} failed: ${e.message}") }
+            withContext(Dispatchers.Main) {
+                ManualRun.finish()
+                runCatching { toastRef.value(r.fold({ it.lastResult }, { it.message ?: "Backup failed" })); refresh() }
+            }
         }
     }
     // The scene is the state of your backups: busy while one runs, an anxious amber when one failed or is long overdue,
@@ -213,6 +217,8 @@ private fun JobEditor(initial: Job, onClose: () -> Unit, onSave: (Job) -> Unit, 
             }
             Panel(title = "Where to save it", footer = "Pick a folder on an SD card or USB drive, or in a cloud app such as Google Drive, so a lost phone doesn't take your backup with it.") {
                 ListRow(if (j.dest.isEmpty()) "Choose a folder" else context.treeLabel(j.dest), icon = WonderIcons.SdStorage, tint = Color(0xFFE67E22), chevron = true, onClick = { dst.launch(null) })
+                if (destInsideSource(j.sources, j.dest)) Text("This folder is inside one you are backing up. Safekeeper leaves its own backups out of the backup, but a backup on the same phone won't help if the phone is lost or broken.",
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Color(0xFFD9822B), style = MaterialTheme.typography.bodySmall)
             }
             Panel(title = "How") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -264,7 +270,8 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
         runCatching { context.contentResolver.takePersistableUriPermission(t, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
         busy = "Restoring…"
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Engine.restore(context, req.first, DocumentFile.fromTreeUri(context, t)!!, req.second) { n, _ -> scope.launch { busy = "Restoring… $n files" } } } }
+            val app = context.applicationContext
+            val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Restoring ${j.name}") { Engine.restore(app, req.first, DocumentFile.fromTreeUri(app, t)!!, req.second) { n, _ -> WonderBusy.update(app, "$n files restored"); scope.launch { busy = "Restoring… $n files" } } } } }
             busy = null; browsing = null
             r.onSuccess { Jobs.addLog(context, "Restored $it files from ${j.name}"); toastRef.value("Restored $it files") }.onFailure { toastRef.value(it.message ?: "Restore failed") }
         }
@@ -304,7 +311,8 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
                                 DropdownMenuItem({ Text("Verify checksums") }, {
                                     menu = false; busy = "Verifying…"
                                     scope.launch {
-                                        val r = withContext(Dispatchers.IO) { runCatching { Engine.verify(context, s) { n, t -> scope.launch { busy = "Verifying… $n of $t" } } } }
+                                        val app = context.applicationContext
+                                        val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Checking a snapshot") { Engine.verify(app, s) { n, t -> WonderBusy.update(app, "$n of $t files", n, t); scope.launch { busy = "Verifying… $n of $t" } } } } }
                                         busy = null
                                         toastRef.value(r.fold({ if (it.isEmpty()) "Every file matches its checksum" else "${it.size} problem${if (it.size == 1) "" else "s"}: ${it.first()}" }, { it.message ?: "Couldn't verify" }))
                                     }
@@ -371,4 +379,19 @@ private fun SnapshotBrowser(s: Snapshot, onBack: () -> Unit, onRestore: (Set<Str
 fun newJob(c: android.content.Context): Job {
     val sk = c.getSharedPreferences("safekeeper", android.content.Context.MODE_PRIVATE)
     return Job(keep = sk.getInt("defKeep", 5), charging = sk.getBoolean("defCharging", true), unmetered = sk.getBoolean("defWifi", false), skipHidden = sk.getBoolean("defSkipHidden", true))
+}
+
+/** The backup you started with Back up now. It outlives the screen, so leaving or reopening the app shows it still running. */
+object ManualRun {
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    var running by mutableStateOf<Triple<String, Int, Int>?>(null); private set
+    var path by mutableStateOf(""); private set
+    @Volatile private var lastUi = 0L
+    /** False if a backup is already running. */
+    fun start(name: String): Boolean { if (running != null) return false; running = Triple(name, 0, 0); path = ""; return true }
+    fun progress(name: String, i: Int, n: Int, p: String) {
+        val now = System.currentTimeMillis(); if (now - lastUi < 100 && i < n) return; lastUi = now
+        android.os.Handler(android.os.Looper.getMainLooper()).post { if (running != null) { running = Triple(name, i, n); path = p } }
+    }
+    fun finish() { running = null; path = "" }
 }

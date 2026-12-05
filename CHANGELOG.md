@@ -1,5 +1,11 @@
 # Safekeeper changelog
 
+## v0.7.4
+
+- Back up now, Restore and Verify keep running while you use other apps, with a progress notification. Before, Android paused them soon after you switched away
+- A backup you started is still recorded in the log and on the backup card if you close Safekeeper before it finishes, and reopening the app shows it still running instead of letting you start a second copy
+- When backups are saved inside a folder being backed up, they are left out of the backup. Before, each snapshot held all the earlier ones and a mirror copied itself into itself, one level deeper each run. The backup editor also points this out, since a backup on the same phone won't help if the phone is lost
+
 ## v0.7.3
 
 - Fixed the thin bright horizontal lines across the moving background: the strips of light were drawn overlapping by a pixel, so every strip edge showed. They now meet exactly and fade smoothly
