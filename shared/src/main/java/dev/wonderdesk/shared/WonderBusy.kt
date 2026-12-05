@@ -37,8 +37,11 @@ object WonderBusy {
 
     fun begin(c: Context, title: String) {
         this.title = title; detail = ""; done = 0; total = 0
+        // startService, not startForegroundService: the latter crashes the app if the main thread is too busy to
+        // promote the service within a few seconds. This is called right after a tap, while the app is on screen,
+        // so a plain start is allowed; if Android refuses, the work simply runs without the notification.
         if (holders.incrementAndGet() == 1 || WonderBusyService.running.not())
-            runCatching { c.startForegroundService(Intent(c, WonderBusyService::class.java)) }
+            runCatching { c.startService(Intent(c, WonderBusyService::class.java)) }
         else WonderBusyService.refresh(c)
     }
 

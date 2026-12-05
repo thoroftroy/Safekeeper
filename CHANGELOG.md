@@ -1,5 +1,9 @@
 # Safekeeper changelog
 
+## v0.7.5
+
+- Fixed a rare crash when starting a long job while the phone was very busy: the progress notification has to appear within a few seconds, and if the screen was stalled Android closed the app. It now starts in a way that has no such deadline
+
 ## v0.7.4
 
 - Back up now, Restore and Verify keep running while you use other apps, with a progress notification. Before, Android paused them soon after you switched away
