@@ -1,5 +1,9 @@
 # Safekeeper changelog
 
+## v0.7.6
+
+- Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor
+
 ## v0.7.5
 
 - Fixed a rare crash when starting a long job while the phone was very busy: the progress notification has to appear within a few seconds, and if the screen was stalled Android closed the app. It now starts in a way that has no such deadline
