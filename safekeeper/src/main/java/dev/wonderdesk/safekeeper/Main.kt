@@ -260,6 +260,8 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
     val scope = rememberCoroutineScope()
     var snaps by remember { mutableStateOf<List<Snapshot>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+    var busyDetail by remember { mutableStateOf<String?>(null) }
+    var busyPart by remember { mutableStateOf<Float?>(null) }
     var browsing by remember { mutableStateOf<Snapshot?>(null) }
     val toastRef = remember { mutableStateOf<(String) -> Unit>({}) }
     LaunchedEffect(j.lastRun) { snaps = withContext(Dispatchers.IO) { Engine.snapshots(context, j) } }
@@ -268,10 +270,10 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
         val req = restoreReq ?: return@rememberLauncherForActivityResult
         if (t == null) return@rememberLauncherForActivityResult
         runCatching { context.contentResolver.takePersistableUriPermission(t, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        busy = "Restoring…"
+        busy = "Restoring from ${j.name}"; busyDetail = "Reading the list of saved files"; busyPart = null
         scope.launch {
             val app = context.applicationContext
-            val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Restoring ${j.name}") { Engine.restore(app, req.first, DocumentFile.fromTreeUri(app, t)!!, req.second) { n, _ -> WonderBusy.update(app, "$n files restored"); scope.launch { busy = "Restoring… $n files" } } } } }
+            val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Restoring ${j.name}") { Engine.restore(app, req.first, DocumentFile.fromTreeUri(app, t)!!, req.second) { n, file -> WonderBusy.update(app, "$n files restored"); scope.launch { busyDetail = "File $n · $file" } } } } }
             busy = null; browsing = null
             r.onSuccess { Jobs.addLog(context, "Restored $it files from ${j.name}"); toastRef.value("Restored $it files") }.onFailure { toastRef.value(it.message ?: "Restore failed") }
         }
@@ -309,10 +311,10 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
                                 DropdownMenuItem({ Text("Browse and restore files") }, { menu = false; browsing = s }, leadingIcon = { Icon(WonderIcons.FolderOpen, null) })
                                 DropdownMenuItem({ Text("Restore everything…") }, { menu = false; restoreReq = s to null; target.launch(null) }, leadingIcon = { Icon(WonderIcons.Restore, null) })
                                 DropdownMenuItem({ Text("Verify checksums") }, {
-                                    menu = false; busy = "Verifying…"
+                                    menu = false; busy = "Checking this snapshot"; busyDetail = "Reading the list of saved files"; busyPart = null
                                     scope.launch {
                                         val app = context.applicationContext
-                                        val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Checking a snapshot") { Engine.verify(app, s) { n, t -> WonderBusy.update(app, "$n of $t files", n, t); scope.launch { busy = "Verifying… $n of $t" } } } } }
+                                        val r = withContext(Dispatchers.IO) { runCatching { WonderBusy.run(app, "Checking a snapshot") { Engine.verify(app, s) { n, t -> WonderBusy.update(app, "$n of $t files", n, t); scope.launch { busyDetail = "Reading file $n of $t and comparing it with its checksum"; busyPart = if (t > 0) n.toFloat() / t else null } } } } }
                                         busy = null
                                         toastRef.value(r.fold({ if (it.isEmpty()) "Every file matches its checksum" else "${it.size} problem${if (it.size == 1) "" else "s"}: ${it.first()}" }, { it.message ?: "Couldn't verify" }))
                                     }
@@ -336,7 +338,7 @@ private fun JobDetail(j: Job, running: Triple<String, Int, Int>?, runningPath: S
         }
     }
     running?.let { (name, i, n) -> ProgressDialog("Backing up $name", i, n, runningPath) }
-    busy?.let { msg -> WonderDialog(onDismissRequest = {}, title = { Text(msg) }, text = { AquaProgress(null, Modifier.fillMaxWidth()) }, confirmButton = {}) }
+    busy?.let { msg -> WorkDialog(msg, busyDetail, busyPart) }
 }
 
 @Composable

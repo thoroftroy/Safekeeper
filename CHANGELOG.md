@@ -1,5 +1,9 @@
 # Safekeeper changelog
 
+## v0.7.7
+
+- **Waiting screens say what is happening**: restoring shows the file it is on, checking a snapshot shows which file of how many with a bar, and both show the time so far and the time left
+
 ## v0.7.6
 
 - Double-tap a word in any text box to select it, like everywhere else on the phone. Before, a double tap only moved the cursor
